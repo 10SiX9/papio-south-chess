@@ -1,0 +1,26 @@
+rules_version = '2';
+// Papio South Chess Club. Paste this into Firebase console > Firestore Database > Rules, then Publish.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Player names and PINs: anyone can sign up a new name, nobody can change someone else's PIN.
+    match /names/{id} {
+      allow read: if true;
+      allow create: if request.resource.data.keys().hasAll(['name', 'pin']);
+      allow update: if request.resource.data.pin == resource.data.pin;
+      allow delete: if false;
+    }
+    // Game results feed the ratings, so they can be added and fixed but not deleted.
+    match /results/{id} {
+      allow read, create, update: if true;
+      allow delete: if false;
+    }
+    // Puzzle ratings, daily puzzle boards and Puzzle Rush scores.
+    match /{col}/{id} {
+      allow read, create, update: if col in ['pz', 'daily', 'rush', 'challenges'];
+    }
+    // Games and tournaments, which organizers can delete.
+    match /{col}/{id} {
+      allow read, create, update, delete: if col in ['games', 'tournaments', 'bug', 'fp'];
+    }
+  }
+}
