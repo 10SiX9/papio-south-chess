@@ -237,7 +237,8 @@ async function pinHash(k, pin) {
   try { const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(txt)); return [...new Uint8Array(buf)].map(x => x.toString(16).padStart(2, '0')).join(''); }
   catch (e) { return 'f' + hashStr(txt); }
 }
-const PINRE = /^\d{4,6}$/;
+const PINRE = /^\d{6}$/;
+const isAdmin = () => !!me.name && nk(me.name) === 'admin';
 const pinTries = () => { const t = LS.get('cc.pintries', { n: 0, at: 0 }); return Date.now() - t.at > 60000 ? { n: 0, at: 0 } : t; };
 // Ask for a name's PIN, or let them pick one if the name is new. Resolves to the name as saved, or null.
 function pinCheck(name, opts = {}) {
@@ -245,9 +246,9 @@ function pinCheck(name, opts = {}) {
   return new Promise(async res => {
     let rec = null;
     try { const s = await DB.doc('names/' + k).get(); rec = s.exists ? s.data() : null; } catch (e) { toast('Could not check that name. Try again.'); return res(null); }
-    const isNew = !rec, shown = rec ? rec.name : name.trim().slice(0, 24);
+    const isNew = !rec || !rec.pin, shown = rec ? rec.name : name.trim().slice(0, 24), wasReset = !!rec && !rec.pin;
     const m = modal(`<form><h3 style="margin-bottom:8px">${isNew ? esc(shown) + ' is a new name' : 'PIN for ' + esc(shown)}</h3>
-      <p class="note" style="margin:0 0 12px">${isNew ? `${esc(shown)}, pick a 4 to 6 digit PIN. You'll need it every time you play as ${esc(shown)}, so nobody else can use your name. Don't share it.` : `${opts.who ? esc(opts.who) + ', type' : 'Type'} the PIN for ${esc(shown)}.`}</p>
+      <p class="note" style="margin:0 0 12px">${isNew ? `${wasReset ? 'Your PIN was reset by the club admin. ' : ''}${nk(shown) === 'admin' ? 'This is the club organizer account. ' : ''}${esc(shown)}, pick a 6-digit PIN. You'll need it every time you play as ${esc(shown)}, so nobody else can use your name. Don't share it.` : `${opts.who ? esc(opts.who) + ', type' : 'Type'} the PIN for ${esc(shown)}.`}</p>
       <label for="pinA" style="font-weight:800;display:block;margin-bottom:6px">${isNew ? 'New PIN' : 'PIN'}</label>
       <input type="password" id="pinA" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="${isNew ? 'new-password' : 'current-password'}">
       ${isNew ? '<label for="pinB" style="font-weight:800;display:block;margin:10px 0 6px">Type it again</label><input type="password" id="pinB" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="new-password">' : '<p class="note" style="margin:8px 0 0">Forgot it? Ask the club organizer to reset your PIN.</p>'}
@@ -259,14 +260,15 @@ function pinCheck(name, opts = {}) {
     m.querySelector('form').onsubmit = async e => {
       e.preventDefault();
       const a = m.querySelector('#pinA').value.trim();
-      if (!PINRE.test(a)) return err('The PIN must be 4 to 6 numbers.');
+      if (!PINRE.test(a)) return err('The PIN must be exactly 6 numbers.');
       if (isNew) {
         if (m.querySelector('#pinB').value.trim() !== a) return err("The two PINs don't match.");
         if (/^(\d)\1+$/.test(a) || '0123456789'.includes(a) || '9876543210'.includes(a)) return err('That PIN is too easy to guess. Try a different one.');
         try {
           const ref = DB.doc('names/' + k), again = await ref.get();
-          if (again.exists) { closeModal(); toast('Someone just took that name. Try again.'); return res(null); }
-          await ref.set({ name: shown, pin: await pinHash(k, a), at: Date.now() });
+          if (again.exists && again.data().pin) { closeModal(); toast('Someone just took that name. Try again.'); return res(null); }
+          if (again.exists) await ref.update({ pin: await pinHash(k, a), at: Date.now(), resetBy: null });
+          else await ref.set({ name: shown, pin: await pinHash(k, a), at: Date.now() });
         } catch (x) { dbErr(x); return; }
         closeModal(); return res(shown);
       }
@@ -288,7 +290,7 @@ function askName(title = 'Sign in') {
 }
 const signOut = () => { setName(''); toast('Signed out'); };
 function meCardHTML() {
-  return me.name ? `<div class="mecard"><span>Signed in as <b>${esc(me.name)}</b></span><button type="button" class="sm" data-signout>Sign out</button></div>`
+  return me.name ? `<div class="mecard"><span>Signed in as <b>${esc(me.name)}</b></span>${isAdmin() ? '<a class="sm admlink" href="#admin">Admin tools</a>' : ''}<button type="button" class="sm" data-signout>Sign out</button></div>`
     : `<div class="mecard"><span>Sign in with your name and PIN so your games count.</span><button type="button" class="sm wht" data-signin>Sign in</button></div>`;
 }
 document.addEventListener('click', e => { if (e.target.closest('[data-signin]')) askName(); else if (e.target.closest('[data-signout]')) signOut(); });
@@ -454,7 +456,7 @@ function clubStart() {
   CLUB.unsubs.push(DB.collection('results').orderBy('at', 'desc').limit(1000).onSnapshot(s => { CLUB.results = s.docs.map(d => ({ id: d.id, ...d.data() })); CLUB.loaded = true; upd(); }, () => {}));
   CLUB.unsubs.push(DB.collection('tournaments').orderBy('createdAt', 'desc').limit(100).onSnapshot(s => { CLUB.tours = s.docs.map(d => ({ id: d.id, ...d.data() })).filter(t => Array.isArray(t.players)); upd(); }, () => {}));
   CLUB.unsubs.push(DB.collection('pz').orderBy('rating', 'desc').limit(300).onSnapshot(s => { CLUB.pz = s.docs.map(d => ({ id: d.id, ...d.data() })); upd(); }, () => {}));
-  CLUB.unsubs.push(DB.collection('names').limit(500).onSnapshot(s => { const o = {}; s.docs.forEach(d => { const x = d.data(); o[d.id] = { name: x.name, team: x.team || null, av: x.av || null }; }); CLUB.names = o; upd(); }, () => {}));
+  CLUB.unsubs.push(DB.collection('names').limit(500).onSnapshot(s => { const o = {}; s.docs.forEach(d => { const x = d.data(); o[d.id] = { name: x.name, team: x.team || null, av: x.av || null, reset: !x.pin }; }); CLUB.names = o; upd(); }, () => {}));
   CLUB.unsubs.push(DB.collection('challenges').orderBy('at', 'desc').limit(100).onSnapshot(s => { CLUB.chal = s.docs.map(d => ({ id: d.id, ...d.data() })); upd(); }, () => {}));
   CLUB.unsubs.push(DB.collection('rush').orderBy('best', 'desc').limit(200).onSnapshot(s => { CLUB.rush = s.docs.map(d => ({ id: d.id, ...d.data() })); upd(); }, () => {}));
   CLUB.unsubs.push(DB.collection('daily').orderBy('date', 'desc').limit(40).onSnapshot(s => { CLUB.daily = s.docs.map(d => ({ id: d.id, ...d.data() })); upd(); }, () => {}));
@@ -462,7 +464,7 @@ function clubStart() {
 function computeClub() {
   const P = {};
   const get = (k, name) => P[k] || (P[k] = { k, name, r: 1200, n: 0, w: 0, d: 0, l: 0, hist: [], games: [], h2h: {}, streak: 0, bestStreak: 0, mates: 0, slays: 0, fast: 0, variants: 0, maxR: 1200, champs: 0, tours: 0 });
-  const res = CLUB.results.filter(r => r.wk && r.bk && r.wk !== r.bk && RES_TEXT[r.result]).sort((a, b) => a.at - b.at);
+  const res = CLUB.results.filter(r => r.wk && r.bk && r.wk !== r.bk && RES_TEXT[r.result] && !r.void).sort((a, b) => a.at - b.at);
   for (const g of res) {
     const W = get(g.wk, g.w), B = get(g.bk, g.b);
     W.name = g.w || W.name; B.name = g.b || B.name;
@@ -691,6 +693,7 @@ function route() {
   if (h === 'puzzle') return viewPuzzle('daily');
   if (h === 'practice') return viewPuzzle('practice');
   if (h === 'rush') return viewRush();
+  if (h === 'admin') return viewAdmin();
   if (h === 'review') return viewReview(null);
   if (h.startsWith('rv-')) return viewReview(h.slice(3));
   if (h.startsWith('p-')) return viewProfile(h.slice(2));
@@ -799,7 +802,7 @@ function viewLadder() {
     } else if (st.tab === 'month') {
       const d = new Date(), start = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
       const m = {};
-      for (const g of CLUB.results) { if (g.at < start || !g.wk || !g.bk) continue; for (const [k, n, s] of [[g.wk, g.w, g.result === '1-0' ? 1 : g.result === '0-1' ? 0 : .5], [g.bk, g.b, g.result === '0-1' ? 1 : g.result === '1-0' ? 0 : .5]]) { const x = m[k] || (m[k] = { k, name: n, pts: 0, n: 0 }); x.pts += s; x.n++; } }
+      for (const g of CLUB.results) { if (g.at < start || !g.wk || !g.bk || g.void) continue; for (const [k, n, s] of [[g.wk, g.w, g.result === '1-0' ? 1 : g.result === '0-1' ? 0 : .5], [g.bk, g.b, g.result === '0-1' ? 1 : g.result === '1-0' ? 0 : .5]]) { const x = m[k] || (m[k] = { k, name: n, pts: 0, n: 0 }); x.pts += s; x.n++; } }
       const rows = Object.values(m).sort((a, b) => b.pts - a.pts || b.n - a.n);
       html = rows.length ? `<table class="ladder"><thead><tr><th>#</th><th>Player</th><th class="num">Games</th><th class="num">Points</th></tr></thead><tbody>${rows.map((p, i) => `<tr><td>${i + 1}</td><td><a href="#p-${esc(p.k)}"><b>${esc(p.name)}</b></a></td><td class="num">${p.n}</td><td class="num"><b>${fmtPts(p.pts)}</b></td></tr>`).join('')}</tbody></table><p class="note">A win is 1 point and a draw is ½, counted from the 1st of the month.</p>` : '<p class="empty">No games yet this month.</p>';
     } else if (st.tab === 'teams') {
@@ -1738,7 +1741,7 @@ function viewNewTour() {
 const unlocked = () => LS.get('cc.unlocked', {});
 const unlock = id => { const u = unlocked(); u[id] = 1; LS.set('cc.unlocked', u); };
 function needPin(t, id) {
-  if (!t.pin || unlocked()[id]) return Promise.resolve(true);
+  if (!t.pin || unlocked()[id] || isAdmin()) return Promise.resolve(true);
   return new Promise(res => {
     const m = modal(`<form><label for="pinI" style="font-weight:800;display:block;margin-bottom:8px">Organizer PIN</label><input type="password" id="pinI" maxlength="12" inputmode="numeric" autocomplete="off"><p class="note" style="margin:6px 0 0">Only the organizer can change this. Phones that enter the PIN remember it.</p><div class="row" style="margin-top:12px"><button class="pri">OK</button><button type="button" data-x>Cancel</button></div></form>`);
     m.querySelector('[data-x]').onclick = () => { closeModal(); res(false); };
@@ -2400,7 +2403,7 @@ function computeExtras() {
   const get = (k, name) => P[k] || (P[k] = { k, name, r: 1200, n: 0, w: 0, d: 0, l: 0, hist: [], games: [], h2h: {}, streak: 0, bestStreak: 0, mates: 0, slays: 0, fast: 0, variants: 0, maxR: 1200, champs: 0, tours: 0, pz: null });
   for (const [k, v] of Object.entries(CLUB.names)) { const p = get(k, v.name); p.team = v.team || null; p.av = v.av || null; }
   for (const p of Object.values(P)) { p.days = new Set(); p.seasons = []; p.potw = 0; p.rush = 0; }
-  const res = CLUB.results.filter(r => r.wk && r.bk && r.wk !== r.bk && RES_TEXT[r.result]);
+  const res = CLUB.results.filter(r => r.wk && r.bk && r.wk !== r.bk && RES_TEXT[r.result] && !r.void);
   const months = {}, weeks = {};
   for (const g of res) {
     const mk = monthKey(g.at), wk = weekStart(g.at);
@@ -2662,6 +2665,39 @@ function watchList() {
       : '<div class="empty">No games right now. Start one and share the code.</div>';
   };
   for (const col of ['games', 'bug', 'fp']) unsubs.push(DB.collection(col).orderBy('updatedAt', 'desc').limit(20).onSnapshot(s => { rows[col] = s.docs.map(d => ({ id: d.id, ...d.data() })); draw(); }, () => {}));
+}
+
+
+/* ---------- admin tools (signed in as Admin with its PIN) ---------- */
+function viewAdmin() {
+  if (!isAdmin()) { main.innerHTML = `<div class="wrap"><section><h1>Admin tools</h1><p>Sign in as <b>Admin</b> with the admin PIN to use these.</p><button class="pri" data-signin>Sign in</button></section></div>`; return; }
+  main.innerHTML = `<div class="wrap"><section><h1 style="margin-bottom:6px">Admin tools</h1><p class="note" style="margin:0 0 14px">Only the Admin account sees this page. As Admin you can also open and delete any tournament without its organizer PIN.</p>
+    <div class="tabs" id="aTabs"></div><div id="aBody"></div></section></div>`;
+  const st = { tab: 'players', games: { games: [], bug: [], fp: [] } };
+  const draw = () => {
+    const el = $('#aBody'); if (!el) return;
+    $('#aTabs').innerHTML = [['players', 'Players and PINs'], ['results', 'Ladder games'], ['games', 'Online games']].map(([v, l]) => `<button data-t="${v}" aria-pressed="${st.tab === v}">${l}</button>`).join('');
+    $('#aTabs').querySelectorAll('[data-t]').forEach(b => b.onclick = () => { st.tab = b.dataset.t; draw(); });
+    if (st.tab === 'players') {
+      const rows = Object.entries(CLUB.names).filter(([k]) => k !== 'admin').sort((a, b) => a[1].name.localeCompare(b[1].name));
+      el.innerHTML = rows.length ? `<div class="list">${rows.map(([k, v]) => `<div class="item"><div><b>${esc(v.name)}</b><div class="meta">${v.team ? esc(TEAMNAME[v.team] || '') + ' · ' : ''}${v.reset ? 'PIN reset, waiting for a new one' : 'Has a PIN'}</div></div><button class="sm" data-reset="${esc(k)}" ${v.reset ? 'disabled' : ''}>Reset PIN</button></div>`).join('')}</div><p class="note">Resetting lets that player pick a new PIN the next time they sign in. Their games, rating and badges stay.</p>` : '<p class="empty">No players have signed up yet.</p>';
+      el.querySelectorAll('[data-reset]').forEach(b => b.onclick = async () => {
+        const k = b.dataset.reset, n = CLUB.names[k]?.name || k;
+        if (!(await ask(`Reset ${n}'s PIN? They'll pick a new one next time they sign in.`, 'Reset PIN'))) return;
+        try { await DB.doc('names/' + k).update({ pin: null, resetBy: 'Admin', resetAt: Date.now() }); toast(n + "'s PIN was reset."); } catch (e) { dbErr(e); }
+      });
+    } else if (st.tab === 'results') {
+      const rows = CLUB.results.slice(0, 60);
+      el.innerHTML = rows.length ? `<div class="list">${rows.map(g => `<div class="item"><div><b>${esc(g.w)} vs ${esc(g.b)}</b><div class="meta">${esc(RES_TEXT[g.result] || g.result)}${g.reason ? ' · ' + esc(g.reason) : ''}${g.tourName ? ' · ' + esc(g.tourName) : ''} · ${ago(g.at)}${g.void ? ' · <b>Removed from the ladder</b>' : ''}</div></div><button class="sm" data-void="${esc(g.id)}" data-v="${g.void ? '' : '1'}">${g.void ? 'Put back' : 'Remove'}</button></div>`).join('')}</div><p class="note">Removing a game takes it out of ratings, badges, seasons and the team battle. You can put it back.</p>` : '<p class="empty">No games yet.</p>';
+      el.querySelectorAll('[data-void]').forEach(b => b.onclick = async () => { try { await DB.doc('results/' + b.dataset.void).update({ void: !!b.dataset.v }); } catch (e) { dbErr(e); } });
+    } else {
+      const all = [...st.games.games.map(g => ({ col: 'games', t: (g.white || '?') + ' vs ' + (g.black || '?'), g })), ...st.games.bug.map(g => ({ col: 'bug', t: 'Bughouse ' + g.id, g })), ...st.games.fp.map(g => ({ col: 'fp', t: '4-player ' + g.id, g }))].sort((a, b) => b.g.updatedAt - a.g.updatedAt);
+      el.innerHTML = all.length ? `<div class="list">${all.map(x => `<div class="item"><div><b>${esc(x.t)}</b><div class="meta">Code ${esc(x.g.id)} · ${esc(x.g.status || '')} · ${ago(x.g.updatedAt)}</div></div><button class="sm" data-del="${x.col}/${esc(x.g.id)}">Delete</button></div>`).join('')}</div><p class="note">Deleting an online game removes it from the live list. Finished results stay on the ladder unless you remove them under Ladder games.</p>` : '<p class="empty">No online games.</p>';
+      el.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => { if (await ask('Delete this game?', 'Delete')) { try { await DB.doc(b.dataset.del).delete(); } catch (e) { dbErr(e); } } });
+    }
+  };
+  for (const col of ['games', 'bug', 'fp']) unsubs.push(DB.collection(col).orderBy('updatedAt', 'desc').limit(40).onSnapshot(s => { st.games[col] = s.docs.map(d => ({ id: d.id, ...d.data() })); draw(); }, () => {}));
+  CLUB.onChange = draw; draw();
 }
 
 window.__pscc = { FP4, get FP() { return FP; }, get RUSH() { return RUSH; }, get BG() { return BG; }, get G() { return G; }, get PZ() { return PZ; }, saveLocal, doMove, isOver };

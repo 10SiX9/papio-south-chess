@@ -3,10 +3,13 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     // Player names and PINs: anyone can sign up a new name, nobody can change someone else's PIN.
+    // The Admin account can clear a PIN so that player picks a new one.
     match /names/{id} {
       allow read: if true;
       allow create: if request.resource.data.keys().hasAll(['name', 'pin']);
-      allow update: if request.resource.data.pin == resource.data.pin;
+      allow update: if request.resource.data.pin == resource.data.pin
+        || resource.data.pin == null
+        || (request.resource.data.pin == null && request.resource.data.resetBy == 'Admin');
       allow delete: if false;
     }
     // Game results feed the ratings, so they can be added and fixed but not deleted.
