@@ -33,6 +33,10 @@ const SETS = [
   { id: 'bauhaus', name: 'Bauhaus', where: 'Germany, 1923', about: 'Josef Hartwig at the Bauhaus art school shaped each piece by how it moves: the rook is a cube, the bishop an X for diagonals, the knight an L.' },
   { id: 'xiangqi', name: 'Chinese discs', where: 'China', about: 'Inspired by xiangqi, Chinese chess, played with flat wooden discs carved with characters. Red plays against black, so red is White here.' },
   { id: 'shogi', name: 'Japanese tiles', where: 'Japan', about: 'Inspired by shogi, Japanese chess, where pieces are pointed wooden tiles that face the opponent. The darker tiles are Black.' },
+  { id: 'stone', name: 'Stone', where: 'Carved marble and slate', about: 'Heavy pieces cut from white marble and dark slate, like the stone sets in old castles and city parks.' },
+  { id: 'wood', name: 'Wood', where: 'Club table classic', about: 'Boxwood and rosewood, the woods real tournament sets are carved from. You can see the grain.' },
+  { id: 'gothic', name: 'Gothic', where: 'Medieval Europe, 1200s to 1400s', about: 'Shields painted with blackletter, the lettering monks used in hand-copied books: K king, Q queen, R rook, B bishop, N knight, P pawn.' },
+  { id: 'paper', name: 'Newspaper', where: 'Chess columns, 1900s', about: 'Crisp black-and-white pieces like the chess puzzle diagrams printed in the daily paper.' },
   { id: 'letters', name: 'Learner letters', where: 'For learning', about: 'Each piece shows the letter used to write chess moves: K king, Q queen, R rook, B bishop, N knight, P pawn.' }
 ];
 let PSET = LS.get('cc.pieces', 'staunton');
@@ -59,11 +63,36 @@ const SHAPES = {
 const BASE = '<rect x="22" y="80" width="56" height="9" rx="3"/>';
 const XQ = { w: { k: '帥', q: '后', r: '俥', b: '相', n: '傌', p: '兵' }, b: { k: '將', q: '后', r: '車', b: '象', n: '馬', p: '卒' } };
 const SG = { w: { k: '王', q: '龍', r: '飛', b: '角', n: '桂', p: '歩' }, b: { k: '玉', q: '龍', r: '飛', b: '角', n: '桂', p: '歩' } };
+// Shared gradients for the stone and wood sets, added once so every piece can use them.
+(() => {
+  const g = (id, stops, x2 = 1, y2 = 1, rep = '') => `<linearGradient id="${id}" x1="0" y1="0" x2="${x2}" y2="${y2}"${rep}>${stops.map(([o, c]) => `<stop offset="${o}" stop-color="${c}"/>`).join('')}</linearGradient>`;
+  const d = document.createElement('div');
+  d.setAttribute('aria-hidden', 'true');
+  d.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden';
+  d.innerHTML = `<svg width="0" height="0"><defs>
+    ${g('pgStoneW', [[0, '#ffffff'], [.55, '#e4e6e9'], [1, '#b9bec6']])}
+    ${g('pgStoneB', [[0, '#6f7782'], [.5, '#3d434c'], [1, '#1d2026']])}
+    ${g('pgWoodW', [[0, '#f7e4bd'], [.45, '#ecd09a'], [.5, '#dcb77a'], [.55, '#ecd09a'], [1, '#f2dbaa']], .16, .05, ' spreadMethod="reflect"')}
+    ${g('pgWoodB', [[0, '#8e4d2a'], [.45, '#6e3419'], [.5, '#552511'], [.55, '#6e3419'], [1, '#7d4021']], .16, .05, ' spreadMethod="reflect"')}
+  </defs></svg>`;
+  document.body.prepend(d);
+})();
+const GLYPH_SETS = {
+  stone: { w: ['url(#pgStoneW)', '#4c525b', 3.2], b: ['url(#pgStoneB)', '#0d0f12', 3.2] },
+  wood: { w: ['url(#pgWoodW)', '#5e3a17', 3], b: ['url(#pgWoodB)', '#1e0c04', 3] },
+  paper: { w: ['#ffffff', '#000000', 4.6], b: ['#000000', '#000000', 1.5] }
+};
 function pieceHTML(t, c, set = PSET) {
   if (set === 'staunton') return `<span class="pc ${c}">${GLYPH[t]}︎</span>`;
   const W = c === 'w';
   let inner = '';
-  if (SHAPES[set]) {
+  if (GLYPH_SETS[set]) {
+    const [fill, line, sw] = GLYPH_SETS[set][c];
+    inner = `<text x="50" y="53" text-anchor="middle" dominant-baseline="central" font-size="86" font-family="'Noto Sans Symbols 2',serif" fill="${fill}" stroke="${line}" stroke-width="${sw}" stroke-linejoin="round" paint-order="stroke fill">${GLYPH[t]}︎</text>`;
+  } else if (set === 'gothic') {
+    const sh = 'M20 12H80V46Q80 76 50 91Q20 76 20 46Z';
+    inner = `<path d="${sh}" fill="${W ? '#f1e8d4' : '#1b1a1f'}" stroke="${W ? '#3a2a1a' : '#b9a77d'}" stroke-width="4" stroke-linejoin="round"/><path d="M27 18H73V46Q73 70 50 83Q27 70 27 46Z" fill="none" stroke="${W ? '#8b1c24' : '#b9a77d'}" stroke-width="1.6"/><text x="50" y="47" text-anchor="middle" dominant-baseline="central" font-size="50" fill="${W ? '#8b1c24' : '#efe3c2'}" font-family="'UnifrakturMaguntia','Old English Text MT',serif">${(t === 'n' ? 'N' : t.toUpperCase())}</text>`;
+  } else if (SHAPES[set]) {
     const sh = SHAPES[set][t] + (set === 'shatranj' ? BASE : '');
     const fill = W ? '#f8f6ef' : '#18234f', line = W ? '#121a3d' : '#e8ecf4';
     inner = `<g${set === 'bauhaus' ? ' transform="translate(50 82) scale(1.35) translate(-50 -82)"' : ''}><g fill="${line}" stroke="${line}" stroke-width="7" stroke-linejoin="round">${sh}</g><g fill="${fill}">${sh}</g></g>`;
@@ -209,6 +238,19 @@ function ready() { clubStart(); route(); }
 setTimeout(() => { if (!DB) useFallback(); }, 5000);
 
 /* ---------- UI helpers ---------- */
+function viewPrivacy() {
+  main.innerHTML = `<div class="wrap"><section style="max-width:46em"><a href="#home" class="note">Back home</a><h1 style="margin:6px 0 12px">Privacy and safety</h1>
+  <p>Papio South Chess Club is a free, non-commercial chess app for our school chess club.</p>
+  <h3 style="margin-top:18px">What we keep</h3>
+  <ul><li>The name you play under. Please use your first name and last initial.</li><li>Your PIN, stored as a scrambled code (a hash), never as the number itself.</li><li>Your games, puzzle scores, ratings, badges, your grade if you pick one for team battles, and your avatar.</li></ul>
+  <p>We never ask for an email, phone number, birthday, address, photo or location.</p>
+  <h3 style="margin-top:18px">What we don't do</h3>
+  <ul><li>No ads.</li><li>No tracking or analytics, and nothing is sold or shared.</li><li>No chat or messages. Players can only send built-in emoji reactions.</li><li>No sign-in with Google, Apple or social accounts.</li><li>Rude names are blocked. The club organizer can reset PINs, void games and remove online games.</li></ul>
+  <h3 style="margin-top:18px">Where it's stored</h3>
+  <p>Game data is stored in Google Firebase (Cloud Firestore). The site is hosted on GitHub Pages. Fonts and all app code are served from this site. Your piece style and sign-in are saved only on your own phone.</p>
+  <h3 style="margin-top:18px">Removing data</h3>
+  <p>Ask the club organizer to remove a name or its games.</p></section></div>`;
+}
 function toast(msg) {
   let t = $('#toast'); if (!t) { t = document.createElement('div'); t.id = 'toast'; t.setAttribute('role', 'status'); document.body.appendChild(t); }
   t.textContent = msg; clearTimeout(toast.t); toast.t = setTimeout(() => t.remove(), 3500);
@@ -283,11 +325,24 @@ function pinCheck(name, opts = {}) {
 }
 function askName(title = 'Sign in') {
   return new Promise(res => {
-    const m = modal(`<form><h3 style="margin-bottom:8px">${esc(title)}</h3><label style="font-weight:800;display:block;margin-bottom:6px" for="nm">Your name</label><input type="text" id="nm" maxlength="24" list="clubNames" autocomplete="nickname" value="${esc(me.name || me.last || '')}">${nameList()}<p class="note" style="margin:6px 0 0">Use the same name every time so your rating and badges add up. Next you'll type your PIN, or pick one if you're new.</p><div class="row" style="margin-top:12px"><button class="pri">Next</button><button type="button" data-x>Cancel</button></div></form>`);
+    const m = modal(`<form><h3 style="margin-bottom:8px">${esc(title)}</h3><label style="font-weight:800;display:block;margin-bottom:6px" for="nm">Your name</label><input type="text" id="nm" maxlength="24" list="clubNames" autocomplete="nickname" value="${esc(me.name || me.last || '')}">${nameList()}<p class="note" style="margin:6px 0 0">Use your first name and last initial, like Sam K. Use the same name every time so your rating and badges add up. Next you'll type your PIN, or pick one if you're new.</p><div class="row" style="margin-top:12px"><button class="pri">Next</button><button type="button" data-x>Cancel</button></div></form>`);
     m.querySelector('[data-x]').onclick = () => { closeModal(); res(null); };
-    m.querySelector('form').onsubmit = async e => { e.preventDefault(); const v = m.querySelector('#nm').value.trim(); if (!v) return; closeModal(); const got = await pinCheck(v); if (got) { setName(got); toast('Signed in as ' + got); } res(got ? me.name : null); };
+    m.querySelector('form').onsubmit = async e => { e.preventDefault(); const v = m.querySelector('#nm').value.trim(); if (!v) return; if (isBad(v)) { toast('Please use a school-friendly name.'); return; } closeModal(); const got = await pinCheck(v); if (got) { setName(got); toast('Signed in as ' + got); } res(got ? me.name : null); };
   });
 }
+/* ---------- school-friendly names: block rude words in names and titles ---------- */
+const BAD_IN = ['fuck', 'shit', 'bitch', 'cunt', 'nigg', 'fagg', 'faggot', 'whore', 'slut', 'pussy', 'penis', 'vagina', 'porn', 'nazi', 'hitler', 'kkk', 'retard', 'twat', 'wank', 'jizz', 'boob', 'asshole', 'bastard', 'dildo', 'molest', 'tranny'];
+const BAD_WORD = ['ass', 'chink', 'cock', 'cocks', 'crap', 'cum', 'damn', 'dick', 'dicks', 'die', 'fag', 'gay', 'hell', 'hoe', 'homo', 'jap', 'kike', 'kill', 'nig', 'pedo', 'rape', 'sex', 'sexy', 'spic', 'tit', 'tits'];
+function isBad(s) {
+  const t = String(s || '').toLowerCase().replace(/[0@4]/g, m => ({ '0': 'o', '@': 'a', '4': 'a' })[m]).replace(/[1!|]/g, 'i').replace(/3/g, 'e').replace(/[5$]/g, 's').replace(/7/g, 't');
+  const squashed = t.replace(/[^a-z]/g, '');
+  if (BAD_IN.some(w => squashed.includes(w))) return true;
+  return t.split(/[^a-z]+/).some(w => BAD_WORD.includes(w));
+}
+document.addEventListener('change', e => {
+  const el = e.target;
+  if (el.matches && el.matches('input[type=text], textarea') && el.id !== 'jc' && isBad(el.value)) { el.value = ''; toast('Please use a school-friendly name.'); }
+}, true);
 const signOut = () => { setName(''); toast('Signed out'); };
 function meCardHTML() {
   return me.name ? `<div class="mecard"><span>Signed in as <b>${esc(me.name)}</b></span>${isAdmin() ? '<a class="sm admlink" href="#admin">Admin tools</a>' : ''}<button type="button" class="sm" data-signout>Sign out</button></div>`
@@ -694,6 +749,7 @@ function route() {
   if (h === 'practice') return viewPuzzle('practice');
   if (h === 'rush') return viewRush();
   if (h === 'admin') return viewAdmin();
+  if (h === 'privacy') return viewPrivacy();
   if (h === 'review') return viewReview(null);
   if (h.startsWith('rv-')) return viewReview(h.slice(3));
   if (h.startsWith('p-')) return viewProfile(h.slice(2));
